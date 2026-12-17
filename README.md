@@ -1,18 +1,40 @@
-# MADOL Smart Touring V3 — native alpha
+# MADOL Smart Touring V4 — Hybrid Intercom (alpha)
 
-Native offline touring intercom for Android and iPhone. Android hosts the UDP mix-minus audio room; up to 64 peers in software, target 20. Hands-free, no PTT, optional GPS radar, Captain and Sweeper roles. No mobile data needed on a working local Wi-Fi network. 2 km radar is not a guarantee of radio coverage. Do not rely on this alpha as your sole safety communication channel.
+Hands-free Android/iOS intercom with two manually selected modes, 20+ riders (software cap 64), optional GPS, Captain and Sweeper. **Internet mode** works across cities with an internet-reachable relay. **Local mode** uses the Android host on a shared Wi-Fi network without internet. Both modes require all riders in a room to use the same V4 protocol and password; V3 cannot join V4. Local and remote rooms are not bridged; no automatic mode handover or multi-hop mesh yet. 2 km GPS radar is not a radio-range guarantee. Not emergency communications equipment.
 
-## Android
-GitHub Actions → Build MADOL Android APK → successful run → Artifacts → MADOL-Smart-Touring-V3-APK. Extract and install the debug-signed APK. Debug signing may change between CI runs. Locally: JDK 17, Gradle 8.9, Android SDK 35 and build-tools 35.0.0; run `gradle -p android assembleDebug`.
+## Android install
+GitHub Actions → Build MADOL Android APK → latest successful V4 run → Artifacts → MADOL-Smart-Touring-V4-APK. Extract the APK and install. The debug signature may change between CI runs; uninstall the older debug app if Android refuses to update (this removes its local preferences). V4 alpha, not production-signed. Source compilation does not prove real-device microphone, Bluetooth, screen-off or WAN performance.
 
 ## iPhone
-Native SwiftUI client, not an iOS host. On macOS use `cd ios && xcodegen generate`, compile in Xcode and select your Apple developer Team and unique bundle ID. Simulator build is unsigned, not an installable IPA. TestFlight requires Apple Developer Program and App Store Connect signing.
+Native SwiftUI client. On macOS: `cd ios && xcodegen generate`, select Apple developer Team and a unique bundle ID in Xcode. TestFlight requires signing and Apple Developer Program. Simulator build is unsigned and not installable on iPhone.
 
-## Use
-Create a local Wi-Fi network with a capable hotspot/AP, without client isolation. Open the app on Android host, choose name and role, enter a strong random shared password (12–128 characters, recommend 20+ random ASCII), optionally enable GPS and create host. Clients connect to the same Wi-Fi and join host IP and password. UDP port 47320. Pair Bluetooth helmet headset before joining. Microphone is active after permission; mute optional. GPS is optional; distances are straight-line, not road routes. Set up before riding. Stop audio and location with KELUAR INTERCOM.
+## Local mode
+Create a Wi-Fi network without client isolation (AP must support the desired number of clients). Android: enter name, strong room password, optional GPS, choose BUAT HOST WI-FI. Other riders join the local IP shown on the host with Internet relay unchecked. No mobile data needed for communication. The Android host is a single point of failure.
 
-## Limits
-16 kHz mono PCM, 20 ms frames, AES-256-GCM with group-shared PBKDF2 key; not an audited protocol, no per-user authentication, replay defense or forward secrecy. No mesh/multi-hop, automatic host discovery or guaranteed delivery; Android host is a single point of failure. Actual hotspot client limits and range vary. No recordings saved. Real phone, Bluetooth, screen-off audio and field performance must be tested. iOS reconnect may require rejoining.
+## Internet mode — deploy before use
+Use a Linux VPS with a public IPv4 or DNS name and inbound UDP 47320. GitHub Actions is only a build service, not the relay. A single relay instance supports one private group. Do not expose it as a public service; set a unique high-entropy ASCII password, share only with members, restrict ingress where feasible, rotate password if compromised. This prototype does not implement per-user auth, replay defense, abuse prevention, or forward secrecy; it is not security-audited.
 
-## Testing
-Java UDP core test verifies 20 registered loopback clients, one rider received by 19 other clients, mix-minus arithmetic and tamper rejection. This does not prove 20 simultaneous microphones or 2 km voice coverage. Android/iOS integration builds and physical tests pending.
+With Docker Engine and Docker Compose installed, clone the repository:
+```sh
+git clone https://github.com/Jofano25/MADOL-Smart-Touring.git
+cd MADOL-Smart-Touring/relay
+umask 077
+printf 'MADOL_ROOM_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+docker compose up -d --build
+docker compose logs --tail=30
+```
+Allow UDP 47320 in the VPS firewall/security group, only for intended clients if feasible. Check public reachability from another network. Do not commit or disclose .env. To stop: `docker compose down`. Rotate the room secret and recreate the container when needed. No recordings saved; relay decrypts to mix audio, so this is not end-to-end encrypted against the relay operator.
+
+Each rider opens the V4 app, checks Internet relay, enters the VPS domain/IP (without https:// or port), same random password, name/role and optional GPS. Join hands-free. Pair helmet headset before riding. All riders can be on different Wi-Fi/mobile networks. Switching modes requires leaving and rejoining; reconnection after network changes is not guaranteed. If neither Internet nor shared local Wi-Fi is reachable, intercom cannot work.
+
+## Bandwidth
+G.711 mu-law at 8 kHz, 160 bytes per 20 ms instead of 640-byte raw PCM; a 75% audio payload reduction versus V3. Continuous full-duplex IP+UDP+encrypted packet estimate about 84 MB/hour per rider before status traffic, network overhead and carrier accounting; not a measured mobile-data guarantee. Muted uplink sends no audio frames. Narrowband speech quality; Opus/VAD and seamless fallback are future improvements.
+
+## Test
+Run the core test:
+```sh
+mkdir -p out
+javac -d out android/app/src/main/java/com/madol/touring/{Wire,Hub}.java tests/HubTest.java relay/RelayMain.java
+java -ea -cp out com.madol.touring.HubTest
+```
+This is a loopback test for 20 clients, mix-minus, codec and tamper rejection; not 20 physical devices or WAN field tests. Set up and test before riding; avoid screen interaction in traffic.
