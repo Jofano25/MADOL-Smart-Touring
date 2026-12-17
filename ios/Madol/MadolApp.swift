@@ -20,7 +20,8 @@ final class Tour: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published var host = ""
     @Published var password = ""
     @Published var role = "Rider"
-    @Published var shareGPS = true
+    @Published var shareGPS = false
+    @Published var internetMode = false
     @Published var muted = false
     @Published var active = false
     @Published var status = "Belum terhubung"
@@ -42,7 +43,7 @@ final class Tour: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var tapInstalled = false
     override init() { super.init(); gps.delegate = self; gps.desiredAccuracy = kCLLocationAccuracyBest; audio.attach(player); audio.connect(player, to: audio.mainMixerNode, format: playback) }
     private func derive(_ pass: String) -> SymmetricKey? {
-        let p = Array(pass.utf8), salt = Array("MADOL-v3-local-audio".utf8)
+        let p = Array(pass.utf8), salt = Array("MADOL-v4-hybrid-audio".utf8)
         var out = [UInt8](repeating: 0, count: 32)
         let result = p.withUnsafeBytes { pb in salt.withUnsafeBytes { sb in out.withUnsafeMutableBytes { ob in
             CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), pb.baseAddress!.assumingMemoryBound(to: Int8.self), p.count, sb.baseAddress!.assumingMemoryBound(to: UInt8.self), salt.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), 120000, ob.baseAddress!.assumingMemoryBound(to: UInt8.self), 32)
@@ -53,8 +54,28 @@ final class Tour: NSObject, ObservableObject, CLLocationManagerDelegate {
         let p = ip.split(separator: ".").compactMap { UInt8($0) }; guard p.count == 4 else { return false }
         return p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && (16...31).contains(p[1])) || (p[0] == 169 && p[1] == 254)
     }
+    private func endpointValid() -> Bool {
+        if !internetMode { return privateIP(host) }
+        return !host.isEmpty && host.count <= 253 && host.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil && password.count >= 20 && password.utf8.allSatisfy { (33...126).contains($0) }
+    }
+    private func encodeVoice(_ data: Data) -> Data {
+        let raw = Array(data); var result = Data()
+        func sample(_ i: Int) -> Int { Int(Int16(bitPattern: UInt16(raw[i]) | UInt16(raw[i+1]) << 8)) }
+        for i in stride(from: 0, to: 640, by: 4) {
+            let v = (sample(i) + sample(i+2))/2
+            let sign = v < 0 ? 128 : 0, mag = min(32635, abs(v))+132
+            var exponent = 7; var mask = 0x4000
+            while exponent > 0 && (mag & mask) == 0 { exponent -= 1; mask >>= 1 }
+            result.append(UInt8((~(sign | (exponent << 4) | ((mag >> (exponent+3)) & 15))) & 255))
+        }
+        return result
+    }
+    private func decodeVoice(_ b: UInt8) -> Float {
+        let u = Int(~b), v = (((u & 15) << 3) + 132) << ((u >> 4) & 7)
+        return Float((u & 128) != 0 ? 132-v : v-132)/32768
+    }
     func join() {
-        guard !active, !name.trimmingCharacters(in: .whitespaces).isEmpty, name.count <= 40, password.count >= 12, password.count <= 128, privateIP(host) else { status = "Isi nama, IP lokal dan password 12–128 karakter"; return }
+        guard !active, !name.trimmingCharacters(in: .whitespaces).isEmpty, name.count <= 40, password.count >= 12, password.count <= 128, endpointValid() else { status = "Isi nama, alamat host dan password (Internet: acak ASCII minimal 20 karakter)"; return }
         let request = UUID(); generation = request
         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] ok in DispatchQueue.main.async {
             guard let self = self, self.generation == request else { return }
@@ -94,7 +115,7 @@ final class Tour: NSObject, ObservableObject, CLLocationManagerDelegate {
                 pending.append(Data(bytes: ptr, count: Int(converted.frameLength) * 2))
                 while pending.count >= 640 {
                     let frame = Data(pending.prefix(640)); pending.removeFirst(640)
-                    DispatchQueue.main.async { [weak self] in guard let self = self, self.active, self.generation == g, !self.muted else { return }; self.send(2, frame) }
+                    DispatchQueue.main.async { [weak self] in guard let self = self, self.active, self.generation == g, !self.muted else { return }; self.send(2, self.encodeVoice(frame)) }
                 }
             }; tapInstalled = true
             audio.prepare(); try audio.start(); player.play()
@@ -115,7 +136,7 @@ final class Tour: NSObject, ObservableObject, CLLocationManagerDelegate {
         var j: [String:Any] = ["name":name,"role":role,"muted":muted]
         if shareGPS, let l = position, abs(l.timestamp.timeIntervalSinceNow) < 15 { j["lat"] = l.coordinate.latitude; j["lon"] = l.coordinate.longitude; j["acc"] = l.horizontalAccuracy }
         if let b = try? JSONSerialization.data(withJSONObject: j) { send(1,b) }
-        status = Date().timeIntervalSince(lastMix) < 2.5 ? "ONLINE • Hands-free" : "Koneksi terputus / menyambung ulang"
+        status = Date().timeIntervalSince(lastMix) < 2.5 ? (internetMode ? "INTERNET • Hands-free" : "WI-FI LOKAL • Hands-free") : "Koneksi terputus / menyambung ulang"
         riders = riders.filter { Date().timeIntervalSince($0.value.seen) < 20 }
     }
     private func receive(_ c: NWConnection, _ g: UUID) {
@@ -128,9 +149,9 @@ final class Tour: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func handle(_ d: Data) {
         guard d.count >= 45, let k = key, let sealed = try? AES.GCM.SealedBox(combined: d), let raw = try? AES.GCM.open(sealed, using: k), raw.count >= 17 else { return }
         let a = Array(raw.prefix(17)); let uuid = UUID(uuid: (a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11],a[12],a[13],a[14],a[15],a[16])); let body = Data(raw.dropFirst(17))
-        if a[0] == 3 && body.count == 640 {
+        if a[0] == 3 && body.count == 160 {
             lastMix = Date(); guard queued < 6, let b = AVAudioPCMBuffer(pcmFormat: playback, frameCapacity: 320), let f = b.floatChannelData?[0] else { return }; b.frameLength = 320
-            let v = Array(body); for i in 0..<320 { f[i] = Float(Int16(bitPattern: UInt16(v[i*2]) | UInt16(v[i*2+1]) << 8))/32768 }
+            let v = Array(body); for i in 0..<320 { f[i] = decodeVoice(v[i/2]) }
             queued += 1; let g = generation; player.scheduleBuffer(b) { [weak self] in DispatchQueue.main.async { if let self = self, self.generation == g { self.queued = max(0,self.queued-1) } } }
         } else if a[0] == 4, let j = (try? JSONSerialization.jsonObject(with: body)) as? [String:Any] {
             var l: CLLocation?; if let lat = j["lat"] as? Double, let lon = j["lon"] as? Double, (-90...90).contains(lat), (-180...180).contains(lon) { l = CLLocation(latitude: lat, longitude: lon) }
@@ -152,9 +173,9 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("MADOL • OFFLINE INTERCOM") { Text(tour.status).foregroundStyle(tour.active ? .green : .secondary); Text("\(tour.riders.values.filter { Date().timeIntervalSince($0.seen) < 6.5 }.count) rider online") }
-                if !tour.active { Section("Gabung host Android") {
-                    TextField("Nama rider",text:$tour.name); TextField("IP host",text:$tour.host).keyboardType(.decimalPad); SecureField("Password grup",text:$tour.password)
+                Section("MADOL • HYBRID INTERCOM") { Text(tour.status).foregroundStyle(tour.active ? .green : .secondary); Text("\(tour.riders.values.filter { Date().timeIntervalSince($0.seen) < 6.5 }.count) rider online") }
+                if !tour.active { Section("Gabung intercom") {
+                    TextField("Nama rider",text:$tour.name); TextField("Alamat host / relay",text:$tour.host).textInputAutocapitalization(.never).autocorrectionDisabled(); Toggle("Internet relay (jarak jauh)",isOn:$tour.internetMode); SecureField("Password grup",text:$tour.password)
                     Picker("Peran",selection:$tour.role) { ForEach(["Rider","Road Captain","Sweeper"],id:\.self) { Text($0) } }; Toggle("Bagikan GPS",isOn:$tour.shareGPS); Button("GABUNG • Hands-free") { tour.join() }.foregroundStyle(.green)
                 } } else {
                     Section("Intercom") { Button(tour.muted ? "Aktifkan mikrofon" : "Matikan mikrofon") { tour.muted.toggle() }; Button("Keluar intercom",role:.destructive) { tour.stop() } }
