@@ -5,3 +5,8 @@ local.properties
 *.keystore
 .DS_Store
 out/
+
+# Relay secrets
+relay/.env
+*.jks
+*.keystore
