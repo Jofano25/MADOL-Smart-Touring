@@ -1,9 +1,9 @@
-# MADOL Smart Touring V4 — Hybrid Intercom (alpha)
+# MADOL Smart Touring V4.1 — Hybrid Intercom (alpha)
 
 Hands-free Android/iOS intercom with two manually selected modes, 20+ riders (software cap 64), optional GPS, Captain and Sweeper. **Internet mode** works across cities with an internet-reachable relay. **Local mode** uses the Android host on a shared Wi-Fi network without internet. Both modes require all riders in a room to use the same V4 protocol and password; V3 cannot join V4. Local and remote rooms are not bridged; no automatic mode handover or multi-hop mesh yet. 2 km GPS radar is not a radio-range guarantee. Not emergency communications equipment.
 
 ## Android install
-GitHub Actions → Build MADOL Android APK → latest successful V4 run → Artifacts → MADOL-Smart-Touring-V4-APK. Extract the APK and install. The debug signature may change between CI runs; uninstall the older debug app if Android refuses to update (this removes its local preferences). V4 alpha, not production-signed. Source compilation does not prove real-device microphone, Bluetooth, screen-off or WAN performance.
+GitHub Actions → Build MADOL Android APK → latest successful V4 run → Artifacts → MADOL-Smart-Touring-V4.1-APK. Extract the APK and install. The debug signature may change between CI runs; uninstall the older debug app if Android refuses to update (this removes its local preferences). V4 alpha, not production-signed. Source compilation does not prove real-device microphone, Bluetooth, screen-off or WAN performance.
 
 ## iPhone
 Native SwiftUI client. On macOS: `cd ios && xcodegen generate`, select Apple developer Team and a unique bundle ID in Xcode. TestFlight requires signing and Apple Developer Program. Simulator build is unsigned and not installable on iPhone.
@@ -38,3 +38,6 @@ javac -d out android/app/src/main/java/com/madol/touring/{Wire,Hub}.java tests/H
 java -ea -cp out com.madol.touring.HubTest
 ```
 This is a loopback test for 20 clients, mix-minus, codec and tamper rejection; not 20 physical devices or WAN field tests. Set up and test before riding; avoid screen interaction in traffic.
+
+## Android V4.1 setup screen
+Choose Offline • Buat host, Offline • Gabung host, or Online • Gabung server. Only relevant buttons and fields are displayed. Host: enable hotspot or shared Wi-Fi first, enter name and room password (12+ characters), tap BUAT HOST WI-FI, then share the correct hotspot interface IP and password. Join: connect to the host Wi-Fi first, enter that IP and matching password, tap GABUNG HOST WI-FI. Online: enter the deployed relay address and strong password (20+ ASCII characters), tap GABUNG SERVER. Local IP list may contain multiple interfaces; choose the one reachable by your riders. Android 4.1 uses the same V4 wire protocol as the iOS client and relay. System bar and keyboard insets are handled on Android 11+; real device layout verification is still required.
