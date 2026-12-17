@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['android/**', 'tests/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'tests/**', 'relay/**', '.github/workflows/android.yml']
 permissions:
   contents: read
 jobs:
@@ -25,11 +25,11 @@ jobs:
           gradle-version: '8.9'
       - run: |
           mkdir -p out
-          javac -d out android/app/src/main/java/com/madol/touring/{Wire,Hub}.java tests/HubTest.java
+          javac -d out android/app/src/main/java/com/madol/touring/{Wire,Hub}.java tests/HubTest.java relay/RelayMain.java
           java -ea -cp out com.madol.touring.HubTest
       - run: gradle --no-daemon -p android assembleDebug
-      - run: cp android/app/build/outputs/apk/debug/app-debug.apk MADOL-Smart-Touring-V3.apk
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk MADOL-Smart-Touring-V4.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: MADOL-Smart-Touring-V3-APK
-          path: MADOL-Smart-Touring-V3.apk
+          name: MADOL-Smart-Touring-V4-APK
+          path: MADOL-Smart-Touring-V4.apk
