@@ -56,7 +56,7 @@ final class Tour: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
     private func endpointValid() -> Bool {
         if !internetMode { return privateIP(host) }
-        return !host.isEmpty && host.count <= 253 && host.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil && password.count >= 20 && password.utf8.allSatisfy { (33...126).contains($0) }
+        return !host.isEmpty && host.count <= 253 && host.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil && password.count >= 4 && password.utf8.allSatisfy { (33...126).contains($0) }
     }
     private func encodeVoice(_ data: Data) -> Data {
         let raw = Array(data); var result = Data()
@@ -75,7 +75,7 @@ final class Tour: NSObject, ObservableObject, CLLocationManagerDelegate {
         return Float((u & 128) != 0 ? 132-v : v-132)/32768
     }
     func join() {
-        guard !active, !name.trimmingCharacters(in: .whitespaces).isEmpty, name.count <= 40, password.count >= 12, password.count <= 128, endpointValid() else { status = "Isi nama, alamat host dan password (Internet: acak ASCII minimal 20 karakter)"; return }
+        guard !active, !name.trimmingCharacters(in: .whitespaces).isEmpty, name.count <= 40, password.count >= 4, password.count <= 128, endpointValid() else { status = "Isi nama, alamat host dan password (minimal 4 karakter; Internet: ASCII)"; return }
         let request = UUID(); generation = request
         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] ok in DispatchQueue.main.async {
             guard let self = self, self.generation == request else { return }
@@ -175,7 +175,7 @@ struct ContentView: View {
             Form {
                 Section("MADOL • HYBRID INTERCOM") { Text(tour.status).foregroundStyle(tour.active ? .green : .secondary); Text("\(tour.riders.values.filter { Date().timeIntervalSince($0.seen) < 6.5 }.count) rider online") }
                 if !tour.active { Section("Gabung intercom") {
-                    TextField("Nama rider",text:$tour.name); TextField("Alamat host / relay",text:$tour.host).textInputAutocapitalization(.never).autocorrectionDisabled(); Toggle("Internet relay (jarak jauh)",isOn:$tour.internetMode); SecureField("Password grup",text:$tour.password)
+                    TextField("Nama rider",text:$tour.name); TextField("Alamat host / relay",text:$tour.host).textInputAutocapitalization(.never).autocorrectionDisabled(); Toggle("Internet relay (jarak jauh)",isOn:$tour.internetMode); SecureField("Password grup (min. 4 karakter)",text:$tour.password)
                     Picker("Peran",selection:$tour.role) { ForEach(["Rider","Road Captain","Sweeper"],id:\.self) { Text($0) } }; Toggle("Bagikan GPS",isOn:$tour.shareGPS); Button("GABUNG • Hands-free") { tour.join() }.foregroundStyle(.green)
                 } } else {
                     Section("Intercom") { Button(tour.muted ? "Aktifkan mikrofon" : "Matikan mikrofon") { tour.muted.toggle() }; Button("Keluar intercom",role:.destructive) { tour.stop() } }
