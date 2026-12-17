@@ -1,0 +1,32 @@
+name: Build MADOL Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['android/**', 'tests/**', '.github/workflows/android.yml']
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: |
+          mkdir -p out
+          javac -d out android/app/src/main/java/com/madol/touring/{Wire,Hub}.java tests/HubTest.java
+          java -ea -cp out com.madol.touring.HubTest
+      - run: gradle --no-daemon -p android assembleDebug
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk MADOL-Smart-Touring-V3.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MADOL-Smart-Touring-V3-APK
+          path: MADOL-Smart-Touring-V3.apk
