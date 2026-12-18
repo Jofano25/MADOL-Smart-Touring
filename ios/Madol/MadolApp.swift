@@ -18,6 +18,11 @@ struct Rider: Identifiable {
 final class Tour: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published var name = ""
     @Published var host = ""
+    @Published var serverChoice = min(2,max(0,UserDefaults.standard.integer(forKey: "serverChoice")))
+    @Published var internetHost = UserDefaults.standard.string(forKey: "internetHost") ?? ""
+    @Published var internetPort = UserDefaults.standard.string(forKey: "internetPort") ?? "47321"
+    @Published var manualHost = UserDefaults.standard.string(forKey: "manualHost") ?? ""
+    @Published var manualPort = UserDefaults.standard.string(forKey: "manualPort") ?? "47320"
     @Published var password = ""
     @Published var role = "Rider"
     @Published var shareGPS = false
@@ -54,9 +59,25 @@ final class Tour: NSObject, ObservableObject, CLLocationManagerDelegate {
         let p = ip.split(separator: ".").compactMap { UInt8($0) }; guard p.count == 4 else { return false }
         return p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && (16...31).contains(p[1])) || (p[0] == 169 && p[1] == 254)
     }
-    private func endpointValid() -> Bool {
-        if !internetMode { return privateIP(host) }
-        return !host.isEmpty && host.count <= 253 && host.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil && password.count >= 4 && password.utf8.allSatisfy { (33...126).contains($0) }
+    private func endpoint() -> (String, UInt16)? {
+        if !internetMode { let ip = host.trimmingCharacters(in: .whitespacesAndNewlines); return privateIP(ip) ? (ip,47320) : nil }
+        let h = (serverChoice == 0 ? "192.168.10.186" : serverChoice == 1 ? internetHost : manualHost).trimmingCharacters(in: .whitespacesAndNewlines)
+        let p = (serverChoice == 0 ? "47320" : serverChoice == 1 ? internetPort : manualPort).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty, h.count <= 253, h.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil,
+              p.range(of: "^[0-9]{1,5}$", options: .regularExpression) != nil, let port = UInt16(p), port > 0 else { return nil }
+        let labels = h.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.allSatisfy({ !$0.isEmpty && $0.count <= 63 && !$0.hasPrefix("-") && !$0.hasSuffix("-") }) else { return nil }
+        if h.range(of: "^[0-9.]+$", options: .regularExpression) != nil {
+            guard labels.count == 4, labels.allSatisfy({ $0.count <= 3 && UInt8($0) != nil }) else { return nil }
+        }
+        return (h,port)
+    }
+    private func saveServer(_ address: String, _ port: UInt16) {
+        guard internetMode else { return }
+        let prefs = UserDefaults.standard
+        prefs.set(serverChoice, forKey: "serverChoice")
+        if serverChoice == 1 { prefs.set(address, forKey: "internetHost"); prefs.set(String(port), forKey: "internetPort") }
+        if serverChoice == 2 { prefs.set(address, forKey: "manualHost"); prefs.set(String(port), forKey: "manualPort") }
     }
     private func encodeVoice(_ data: Data) -> Data {
         let raw = Array(data); var result = Data()
@@ -75,17 +96,18 @@ final class Tour: NSObject, ObservableObject, CLLocationManagerDelegate {
         return Float((u & 128) != 0 ? 132-v : v-132)/32768
     }
     func join() {
-        guard !active, !name.trimmingCharacters(in: .whitespaces).isEmpty, name.count <= 40, password.count >= 4, password.count <= 128, endpointValid() else { status = "Isi nama, alamat host dan password (minimal 4 karakter; Internet: ASCII)"; return }
+        guard !active, !name.trimmingCharacters(in: .whitespaces).isEmpty, name.count <= 40, password.count >= 4, password.count <= 128, let target = endpoint(), (!internetMode || password.utf8.allSatisfy { (33...126).contains($0) }) else { status = "Periksa nama, IP/domain, port UDP dan password (min. 4 karakter, Internet: ASCII)"; return }
         let request = UUID(); generation = request
         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] ok in DispatchQueue.main.async {
             guard let self = self, self.generation == request else { return }
-            if ok { self.start() } else { self.status = "Izin mikrofon diperlukan" }
+            if ok { self.start(target.0, target.1) } else { self.status = "Izin mikrofon diperlukan" }
         } }
     }
-    private func start() {
-        guard let k = derive(password) else { status = "Gagal membuat kunci"; return }
+    private func start(_ address: String, _ port: UInt16) {
+        guard let k = derive(password), let udpPort = NWEndpoint.Port(rawValue: port) else { status = "Gagal membuat kunci atau port tidak valid"; return }
+        saveServer(address,port)
         key = k; muted = false; lastMix = .distantPast; queued = 0; active = true
-        let c = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: 47320)!, using: .udp); connection = c
+        let c = NWConnection(host: NWEndpoint.Host(address), port: udpPort, using: .udp); connection = c
         let g = generation
         c.stateUpdateHandler = { [weak self] st in DispatchQueue.main.async {
             guard let self = self, self.active, self.generation == g else { return }
@@ -175,7 +197,28 @@ struct ContentView: View {
             Form {
                 Section("MADOL • HYBRID INTERCOM") { Text(tour.status).foregroundStyle(tour.active ? .green : .secondary); Text("\(tour.riders.values.filter { Date().timeIntervalSince($0.seen) < 6.5 }.count) rider online") }
                 if !tour.active { Section("Gabung intercom") {
-                    TextField("Nama rider",text:$tour.name); TextField("Alamat host / relay",text:$tour.host).textInputAutocapitalization(.never).autocorrectionDisabled(); Toggle("Internet relay (jarak jauh)",isOn:$tour.internetMode); SecureField("Password grup (min. 4 karakter)",text:$tour.password)
+                    TextField("Nama rider",text:$tour.name)
+                    Toggle("Gabung server relay",isOn:$tour.internetMode)
+                    if tour.internetMode {
+                        Picker("Pilih server",selection:$tour.serverChoice) {
+                            Text("Server Kantor (LAN)").tag(0)
+                            Text("Server Internet").tag(1)
+                            Text("Alamat Manual").tag(2)
+                        }
+                        if tour.serverChoice == 0 {
+                            LabeledContent("IP / port",value:"192.168.10.186:47320")
+                        } else if tour.serverChoice == 1 {
+                            TextField("IP atau domain server",text:$tour.internetHost).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            TextField("Port UDP",text:$tour.internetPort).keyboardType(.numberPad)
+                        } else {
+                            TextField("IP atau domain server",text:$tour.manualHost).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            TextField("Port UDP",text:$tour.manualPort).keyboardType(.numberPad)
+                        }
+                        Text("Alamat disimpan setelah Gabung. Untuk server internet gunakan password panjang dan acak.").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        TextField("IP host Wi-Fi",text:$tour.host).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
+                    SecureField("Password grup (min. 4 karakter)",text:$tour.password)
                     Picker("Peran",selection:$tour.role) { ForEach(["Rider","Road Captain","Sweeper"],id:\.self) { Text($0) } }; Toggle("Bagikan GPS",isOn:$tour.shareGPS); Button("GABUNG • Hands-free") { tour.join() }.foregroundStyle(.green)
                 } } else {
                     Section("Intercom") { Button(tour.muted ? "Aktifkan mikrofon" : "Matikan mikrofon") { tour.muted.toggle() }; Button("Keluar intercom",role:.destructive) { tour.stop() } }
