@@ -2,7 +2,7 @@ name: Build MADOL Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, v4.5-preview]
     paths: ['android/**', 'tests/**', 'relay/**', '.github/workflows/android.yml']
 permissions:
   contents: read
@@ -25,12 +25,13 @@ jobs:
           gradle-version: '8.9'
       - run: |
           mkdir -p out
-          javac -d out android/app/src/main/java/com/madol/touring/{Wire,Hub,ServerEndpoint}.java tests/HubTest.java tests/ServerEndpointTest.java relay/RelayMain.java
+          javac -d out android/app/src/main/java/com/madol/touring/{Wire,Hub,ServerEndpoint,LinkChoice}.java tests/HubTest.java tests/ServerEndpointTest.java tests/LinkChoiceTest.java relay/RelayMain.java
           java -ea -cp out com.madol.touring.HubTest
           java -ea -cp out com.madol.touring.ServerEndpointTest
+          java -ea -cp out com.madol.touring.LinkChoiceTest
       - run: gradle --no-daemon -p android assembleDebug
-      - run: cp android/app/build/outputs/apk/debug/app-debug.apk MADOL-Smart-Touring-V4.3.apk
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk MADOL-Smart-Touring-V4.5.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: MADOL-Smart-Touring-V4.3-APK
-          path: MADOL-Smart-Touring-V4.3.apk
+          name: MADOL-Smart-Touring-V4.5-APK
+          path: MADOL-Smart-Touring-V4.5.apk
